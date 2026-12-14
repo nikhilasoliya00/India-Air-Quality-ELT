@@ -21,7 +21,7 @@ def test_dag_imports_cleanly(dagbag):
 
 
 def test_dag_structure(dagbag):
-    dag = dagbag.get_dag("india_air_quality_elt")
+    dag = dagbag.dags.get("india_air_quality_elt")
     assert dag is not None
     assert dag.catchup is True
     assert dag.default_args["retries"] >= 2
@@ -31,5 +31,5 @@ def test_dag_structure(dagbag):
 
 
 def test_gold_is_downstream_of_the_quality_gate(dagbag):
-    dag = dagbag.get_dag("india_air_quality_elt")
+    dag = dagbag.dags.get("india_air_quality_elt")
     assert "quality_gate" in dag.get_task("build_gold").upstream_task_ids
