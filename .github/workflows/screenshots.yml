@@ -37,7 +37,7 @@ jobs:
 
       - name: Start Airflow (standalone)
         run: |
-          export AQ_DAG_START_DATE=$(date -u -d '4 days ago' +%F)
+          export AQ_DAG_START_DATE=$(date -u -d '3 days ago' +%F)
           echo "DAG start date: $AQ_DAG_START_DATE"
           mkdir -p "$AIRFLOW_HOME" "$AQ_DATA_DIR"
           nohup airflow standalone > "$RUNNER_TEMP/airflow_standalone.log" 2>&1 &
@@ -53,18 +53,24 @@ jobs:
           import json, subprocess, sys, time
 
           DAG = "india_air_quality_elt"
-          deadline = time.time() + 25 * 60
+          deadline = time.time() + 10 * 60
+
+
+          def cli(*args):
+              return subprocess.run(["airflow", *args], capture_output=True, text=True).stdout
+
+
           while time.time() < deadline:
-              out = subprocess.run(
-                  ["airflow", "dags", "list-runs", "-d", DAG, "-o", "json"],
-                  capture_output=True, text=True,
-              )
+              out = cli("dags", "list-runs", "-d", DAG, "-o", "json")
               try:
-                  runs = json.loads(out.stdout[out.stdout.index("["):])
+                  runs = json.loads(out[out.index("["):])
               except ValueError:
                   runs = []
               states = [r["state"] for r in runs]
               print(time.strftime("%H:%M:%S"), states, flush=True)
+              for run in runs:
+                  if run["state"] not in ("success", "failed"):
+                      print(cli("tasks", "states-for-dag-run", DAG, run["run_id"]), flush=True)
               if "failed" in states:
                   sys.exit("a DAG run failed")
               if len(states) >= 3 and all(s == "success" for s in states):
@@ -94,6 +100,6 @@ jobs:
         if: failure()
         run: |
           echo "=== standalone log (tail) ==="; tail -n 120 "$RUNNER_TEMP/airflow_standalone.log" || true
-          for f in $(find "$AIRFLOW_HOME/logs" -name "*.log" 2>/dev/null | sort | tail -6); do
+          for f in $(find "$AIRFLOW_HOME/logs" -name "*.log" -printf '%T@ %p\n' 2>/dev/null | sort -n | tail -6 | cut -d' ' -f2-); do
             echo "=== $f"; tail -n 40 "$f"
           done
