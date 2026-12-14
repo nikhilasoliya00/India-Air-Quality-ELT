@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - run: pip install -r requirements-dev.txt
+      - name: Lint
+        run: ruff check .
+      - name: Unit and end-to-end tests
+        run: python -m pytest
+      - name: Offline pipeline smoke test (backfill + report)
+        run: |
+          export PYTHONPATH=src AQ_DATA_DIR=$RUNNER_TEMP/aq
+          python -m aq_pipeline backfill --start 2026-12-01 --end 2026-12-03 --offline
+          python -m aq_pipeline report --limit 3
+      - name: Quality gate must reject bad data
+        run: |
+          export PYTHONPATH=src AQ_DATA_DIR=$RUNNER_TEMP/aq_fault
+          if python -m aq_pipeline run --date 2026-12-08 --offline --inject-fault; then
+            echo "expected the quality gate to fail" && exit 1
+          fi
+
+  dag:
+    # Parses the DAG with a real Airflow install to catch import errors and broken wiring.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Airflow with its constraints file
+        run: |
+          pip install "apache-airflow==2.10.5" pytest requests \
+            --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-2.10.5/constraints-3.12.txt"
+      - name: DAG tests
+        env:
+          AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+        run: python -m pytest tests/test_dag.py
