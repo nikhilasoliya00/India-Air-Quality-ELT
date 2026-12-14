@@ -1,0 +1,99 @@
+name: Airflow screenshots
+
+# Manual workflow: starts Airflow on the runner, lets the DAG backfill the last few days
+# with real API data, takes screenshots of the Airflow UI and commits them to images/.
+# Run it from the Actions tab (Run workflow).
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  screenshots:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      AIRFLOW_HOME: ${{ github.workspace }}/.airflow_home
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__DAGS_FOLDER: ${{ github.workspace }}/dags
+      AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "False"
+      PYTHONPATH: ${{ github.workspace }}/src
+      AQ_DATA_DIR: ${{ github.workspace }}/.aq_data
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Airflow and Playwright
+        run: |
+          pip install "apache-airflow==2.10.5" requests \
+            --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-2.10.5/constraints-3.12.txt"
+          pip install playwright
+          python -m playwright install --with-deps chromium
+
+      - name: Start Airflow (standalone)
+        run: |
+          export AQ_DAG_START_DATE=$(date -u -d '4 days ago' +%F)
+          echo "DAG start date: $AQ_DAG_START_DATE"
+          mkdir -p "$AIRFLOW_HOME" "$AQ_DATA_DIR"
+          nohup airflow standalone > "$RUNNER_TEMP/airflow_standalone.log" 2>&1 &
+          for i in $(seq 1 60); do
+            curl -sf http://localhost:8080/health > /dev/null && break
+            sleep 5
+          done
+          curl -sf http://localhost:8080/health
+
+      - name: Wait for the DAG runs to finish
+        run: |
+          python - <<'PY'
+          import json, subprocess, sys, time
+
+          DAG = "india_air_quality_elt"
+          deadline = time.time() + 25 * 60
+          while time.time() < deadline:
+              out = subprocess.run(
+                  ["airflow", "dags", "list-runs", "-d", DAG, "-o", "json"],
+                  capture_output=True, text=True,
+              )
+              try:
+                  runs = json.loads(out.stdout[out.stdout.index("["):])
+              except ValueError:
+                  runs = []
+              states = [r["state"] for r in runs]
+              print(time.strftime("%H:%M:%S"), states, flush=True)
+              if "failed" in states:
+                  sys.exit("a DAG run failed")
+              if len(states) >= 3 and all(s == "success" for s in states):
+                  break
+              time.sleep(20)
+          else:
+              sys.exit("timed out waiting for DAG runs")
+          PY
+
+      - name: Show the gold table (real data)
+        run: python run_pipeline.py report --limit 12
+
+      - name: Take screenshots
+        env:
+          AIRFLOW_LOG: ${{ runner.temp }}/airflow_standalone.log
+        run: python .github/scripts/take_airflow_screenshots.py
+
+      - name: Commit screenshots
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add images/airflow_dags_list.png images/airflow_graph_view.png images/airflow_grid_view.png
+          git diff --cached --quiet || git commit -m "Add Airflow UI screenshots"
+          git push
+
+      - name: Show logs if something failed
+        if: failure()
+        run: |
+          echo "=== standalone log (tail) ==="; tail -n 120 "$RUNNER_TEMP/airflow_standalone.log" || true
+          for f in $(find "$AIRFLOW_HOME/logs" -name "*.log" 2>/dev/null | sort | tail -6); do
+            echo "=== $f"; tail -n 40 "$f"
+          done
