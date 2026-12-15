@@ -3,6 +3,7 @@
     python run_pipeline.py run --date 2026-12-01 --offline
     python run_pipeline.py backfill --start 2026-12-01 --end 2026-12-07 --offline
     python run_pipeline.py report
+    python run_pipeline.py contracts check --now 2026-12-08T06:00:00+05:30
 """
 
 import sys

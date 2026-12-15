@@ -9,6 +9,8 @@ An end-to-end ELT pipeline for hourly air-quality data of six Indian cities, bui
 - Clean, type and load the data into a silver table using idempotent upserts, so re-runs and backfills never create duplicates
 - Run data-quality checks before publishing and block bad data from reaching the gold layer
 - Build gold tables: a daily city summary and a 7-day rolling PM2.5 view
+- Write a data contract (YAML) for each published table and verify the live warehouse against it: schema, types, ranges, key uniqueness, custom SQL rules and freshness
+- Generate the table documentation from the same contract files, so documentation and checks cannot disagree
 - Orchestrate the whole flow with an Airflow DAG that supports retries and backfills
 
 ## Repository Structure
@@ -22,11 +24,17 @@ India-Air-Quality-ELT/
 │   ├── transform.py                # Parses bronze JSON into typed hourly rows
 │   ├── load.py                     # Warehouse schema, upserts, gold build
 │   ├── quality.py                  # Data-quality checks and gate
+│   ├── contracts.py                # Loads YAML data contracts, checks tables against them
 │   ├── pipeline.py                 # Runs all steps for a day or a date range
 │   ├── offline.py                  # Synthetic data generator for demo and tests
 │   └── cli.py                      # Command line interface
 ├── config/
 │   └── cities.json                 # Cities to ingest
+├── contracts/
+│   ├── silver_air_quality.yml      # Data contract for the silver table
+│   └── gold_daily_city_summary.yml # Data contract for the gold table
+├── docs/
+│   └── data_contracts.md           # Generated from the contracts (do not edit by hand)
 ├── tests/                          # Unit and end-to-end tests, API fixture
 ├── images/                         # Airflow screenshots, diagram and chart used in this README
 ├── .github/workflows/
@@ -52,6 +60,7 @@ The warehouse (`data/warehouse.db`, created on the first run) contains these tab
 | `gold_daily_city_summary` | Gold | One row per city per day: average and max PM2.5, average PM10 and NO2, average AQI, hours with AQI above 150 |
 | `gold_city_rolling_7d` | Gold (view) | Trailing 7-day average PM2.5 per city using a window function |
 | `dq_results` | Audit | Result of every data-quality check on every run |
+| `contract_results` | Audit | Result of every data-contract check, with a timestamp, so breaches can be trended |
 | `pipeline_runs` | Audit | Row counts and status for each stage of each run |
 
 Raw API responses are saved as JSON files in `data/bronze/date=YYYY-MM-DD/city=<city>.json`.
@@ -82,10 +91,28 @@ Raw API responses are saved as JSON files in `data/bronze/date=YYYY-MM-DD/city=<
 
 A critical failure stops the run before gold is built. All results are stored in `dq_results`, and a corrected re-run fixes the data without manual cleanup.
 
-**5. Orchestration**: The Airflow DAG runs daily with `catchup=True`, 3 retries with exponential backoff, and one mapped extract task per city:
+**5. Data contracts**: Each published table has a YAML file in `contracts/` that states what the table promises to its users. `python run_pipeline.py contracts check` compares the live warehouse with those promises.
+
+| Promise in the contract | Example | Severity |
+|-------------------------|---------|----------|
+| Columns and types | `pm2_5` must be `REAL`; a dropped or retyped column fails | Critical |
+| Undeclared columns | A new column that is not in the contract is reported as schema drift | Warning |
+| Nullability and ranges | `city` is never null, `us_aqi` is between 0 and 500 | Critical |
+| Allowed values | `aqi_category` is one of the six EPA labels | Critical |
+| Unique primary key | `(city, obs_date)` has no duplicates | Critical |
+| Minimum row count | The table is never empty | Critical |
+| Freshness | The newest `ts` is at most 48 hours old | Critical |
+| Custom SQL rules | `hours_unhealthy <= hours_observed` holds for every row | Critical |
+| Null rate | At most 20% of `pm2_5` readings are missing | Warning |
+
+The command exits with code 1 on a critical failure and stores every result in `contract_results`. `python run_pipeline.py contracts docs` writes [`docs/data_contracts.md`](docs/data_contracts.md) from the same files, and CI fails if the committed document is out of date. A malformed contract (unknown key, unsafe table name, bad type) is rejected with a message that names the file.
+
+The data-quality gate and the contracts do different jobs. The gate checks one day's load before gold is built. Contracts describe the table as a whole and are what someone querying it can rely on.
+
+**6. Orchestration**: The Airflow DAG runs daily with `catchup=True`, 3 retries with exponential backoff, and one mapped extract task per city. The last task checks both tables against their contracts and fails the run on a critical violation:
 
 ```
-list_cities --> extract_city (one task per city) --> load_silver --> quality_gate --> build_gold
+list_cities --> extract_city (one task per city) --> load_silver --> quality_gate --> build_gold --> contract_check
 ```
 
 ![Pipeline flow](images/pipeline_flow.png)
@@ -105,6 +132,26 @@ date       city        hrs  avg pm2.5  max pm2.5  avg aqi  hrs>150
 2026-12-07 Hyderabad    24       47.6       68.4    125.0       10
 2026-12-07 Bengaluru    24       39.4       61.3    111.0        3
 2026-12-07 Chennai      24       35.4       54.0    102.2        0
+```
+
+Checking the contracts after the 7-day backfill (every check passes):
+
+```
+silver_air_quality
+  PASS  columns_present                        missing=[]
+  PASS  unique_key[city, ts]                   duplicate_keys=0
+  PASS  allowed_values[aqi_category]           unexpected_rows=0
+  PASS  freshness                              newest=2026-12-07T23:00, age=7.0h
+  ...
+41 checks: 41 passed, 0 warning(s), 0 critical failure(s)
+```
+
+Checking again as if it were 12 days later (`--now 2026-12-20T00:00:00+05:30`) fails the freshness contracts and exits with code 1:
+
+```
+  FAIL  freshness                              newest=2026-12-07, age=282.5h
+  FAIL  freshness                              newest=2026-12-07T23:00, age=289.0h
+41 checks: 39 passed, 0 warning(s), 2 critical failure(s)
 ```
 
 ### Visuals
@@ -154,6 +201,14 @@ python run_pipeline.py run --date 2026-12-01
 
 # 7. See the quality gate block bad data (exits with an error on purpose)
 python run_pipeline.py run --date 2026-12-08 --offline --inject-fault
+
+# 8. Check the warehouse against its data contracts (fresh data passes, stale data fails)
+python run_pipeline.py backfill --start 2026-12-01 --end 2026-12-07 --offline
+python run_pipeline.py contracts check --now 2026-12-08T06:00:00+05:30
+python run_pipeline.py contracts check --now 2026-12-20T00:00:00+05:30
+
+# 9. Regenerate the contract documentation after editing a contract
+python run_pipeline.py contracts docs
 ```
 
 ### Run with Airflow (Docker)
@@ -168,7 +223,7 @@ Open http://localhost:8080 (username `admin`, password is printed in the contain
 
 ## Tech Stack
 
-Python, SQL, SQLite, Apache Airflow, Docker, Pytest, Ruff, GitHub Actions
+Python, SQL, SQLite, YAML data contracts, Apache Airflow, Docker, Pytest, Ruff, GitHub Actions
 
 ## Author
 

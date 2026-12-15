@@ -1,0 +1,69 @@
+table: silver_air_quality
+description: Hourly air-quality readings per city, cleaned and typed from the bronze API responses.
+owner: nikhilasoliya00
+primary_key: [city, ts]
+
+freshness:
+  column: ts
+  kind: timestamp           # ts is a local hourly timestamp
+  utc_offset: "+05:30"      # Asia/Kolkata
+  max_age_hours: 48
+  severity: critical
+
+volume:
+  min_rows: 24              # at least one full day for one city
+
+columns:
+  - name: city
+    type: TEXT
+    nullable: false
+  - name: ts
+    type: TEXT
+    nullable: false
+  - name: pm10
+    type: REAL
+    min: 0
+    max: 2000
+  - name: pm2_5
+    type: REAL
+    min: 0
+    max: 1000
+    max_null_rate: 0.20     # warns when more than 20% of readings are missing
+  - name: co
+    type: REAL
+    min: 0
+  - name: no2
+    type: REAL
+    min: 0
+    max: 1000
+  - name: so2
+    type: REAL
+    min: 0
+  - name: o3
+    type: REAL
+    min: 0
+    max: 1000
+  - name: us_aqi
+    type: INTEGER
+    min: 0
+    max: 500
+  - name: aqi_category
+    type: TEXT
+    allowed_values:
+      - Good
+      - Moderate
+      - Unhealthy for Sensitive Groups
+      - Unhealthy
+      - Very Unhealthy
+      - Hazardous
+  - name: source_date
+    type: TEXT
+    nullable: false
+  - name: loaded_at
+    type: TEXT
+    nullable: false
+
+rules:
+  - name: category_matches_aqi
+    description: A reading with an AQI must have a category, and a reading without one must not.
+    sql: "(us_aqi IS NULL) = (aqi_category IS NULL)"

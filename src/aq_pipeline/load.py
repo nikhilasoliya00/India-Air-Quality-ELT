@@ -74,6 +74,16 @@ CREATE TABLE IF NOT EXISTS dq_results (
     checked_at  TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS contract_results (
+    checked_at  TEXT NOT NULL,
+    table_name  TEXT NOT NULL,
+    check_name  TEXT NOT NULL,
+    severity    TEXT NOT NULL,
+    passed      INTEGER NOT NULL,
+    observed    TEXT,
+    expected    TEXT
+);
+
 CREATE TABLE IF NOT EXISTS pipeline_runs (
     run_date     TEXT NOT NULL,
     stage        TEXT NOT NULL,

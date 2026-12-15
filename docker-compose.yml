@@ -14,9 +14,11 @@ services:
       PYTHONPATH: /opt/airflow/src
       AQ_DATA_DIR: /opt/airflow/data
       AQ_CITIES_FILE: /opt/airflow/aq_config/cities.json
+      AQ_CONTRACTS_DIR: /opt/airflow/contracts
       AQ_DAG_START_DATE: "${AQ_DAG_START_DATE:-2026-12-01}"
     volumes:
       - ./dags:/opt/airflow/dags:ro
       - ./src:/opt/airflow/src:ro
       - ./config:/opt/airflow/aq_config:ro
+      - ./contracts:/opt/airflow/contracts:ro
       - ./data:/opt/airflow/data

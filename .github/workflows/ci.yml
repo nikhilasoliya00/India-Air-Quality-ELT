@@ -28,6 +28,18 @@ jobs:
           export PYTHONPATH=src AQ_DATA_DIR=$RUNNER_TEMP/aq
           python -m aq_pipeline backfill --start 2026-12-01 --end 2026-12-03 --offline
           python -m aq_pipeline report --limit 3
+      - name: Data contracts pass on fresh data and fail on stale data
+        run: |
+          export PYTHONPATH=src AQ_DATA_DIR=$RUNNER_TEMP/aq
+          python -m aq_pipeline contracts check --now 2026-12-04T06:00:00+05:30
+          if python -m aq_pipeline contracts check --now 2026-12-30T00:00:00+05:30; then
+            echo "expected the stale-data contract check to fail" && exit 1
+          fi
+      - name: Contract docs must be up to date
+        run: |
+          export PYTHONPATH=src
+          python -m aq_pipeline contracts docs --output $RUNNER_TEMP/data_contracts.md
+          diff docs/data_contracts.md $RUNNER_TEMP/data_contracts.md
       - name: Quality gate must reject bad data
         run: |
           export PYTHONPATH=src AQ_DATA_DIR=$RUNNER_TEMP/aq_fault

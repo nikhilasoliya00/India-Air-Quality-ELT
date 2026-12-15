@@ -1,0 +1,62 @@
+table: gold_daily_city_summary
+description: One row per city per day, built from silver. This is the table analysts and dashboards read.
+owner: nikhilasoliya00
+primary_key: [city, obs_date]
+
+freshness:
+  column: obs_date
+  kind: date                # a day counts as observed at its end
+  max_age_hours: 72
+  severity: critical
+
+volume:
+  min_rows: 1
+
+columns:
+  - name: city
+    type: TEXT
+    nullable: false
+  - name: obs_date
+    type: TEXT
+    nullable: false
+  - name: hours_observed
+    type: INTEGER
+    nullable: false
+    min: 1
+    max: 24
+  - name: avg_pm2_5
+    type: REAL
+    min: 0
+  - name: max_pm2_5
+    type: REAL
+    min: 0
+  - name: avg_pm10
+    type: REAL
+    min: 0
+  - name: avg_no2
+    type: REAL
+    min: 0
+  - name: avg_us_aqi
+    type: REAL
+    min: 0
+    max: 500
+  - name: max_us_aqi
+    type: INTEGER
+    min: 0
+    max: 500
+  - name: hours_unhealthy
+    type: INTEGER
+    nullable: false
+    min: 0
+    max: 24
+  - name: built_at
+    type: TEXT
+    nullable: false
+
+rules:
+  - name: unhealthy_hours_within_observed_hours
+    description: A city cannot have more unhealthy hours than hours observed.
+    sql: "hours_unhealthy <= hours_observed"
+  - name: average_does_not_exceed_max
+    description: The daily average PM2.5 can never be above the daily maximum.
+    sql: "avg_pm2_5 IS NULL OR max_pm2_5 IS NULL OR avg_pm2_5 <= max_pm2_5"

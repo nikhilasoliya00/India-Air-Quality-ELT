@@ -1,4 +1,4 @@
-.PHONY: install test lint demo fault-demo report airflow clean
+.PHONY: install test lint demo fault-demo report contracts contract-docs airflow clean
 
 export PYTHONPATH := src
 
@@ -22,6 +22,13 @@ fault-demo:
 
 report:
 	python -m aq_pipeline report
+
+# Check the warehouse against contracts/*.yml (set NOW to judge freshness at another time)
+contracts:
+	python -m aq_pipeline contracts check $(if $(NOW),--now $(NOW),)
+
+contract-docs:
+	python -m aq_pipeline contracts docs
 
 airflow:
 	mkdir -p data

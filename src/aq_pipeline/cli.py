@@ -6,9 +6,10 @@ import argparse
 import logging
 import sys
 from collections.abc import Sequence
-from datetime import date
+from datetime import UTC, date, datetime
+from pathlib import Path
 
-from . import config, extract, load, offline, pipeline, quality
+from . import config, contracts, extract, load, offline, pipeline, quality
 
 
 def _parse_date(value: str) -> date:
@@ -16,6 +17,14 @@ def _parse_date(value: str) -> date:
         return date.fromisoformat(value)
     except ValueError as exc:
         raise argparse.ArgumentTypeError(f"not an ISO date (YYYY-MM-DD): {value!r}") from exc
+
+
+def _parse_now(value: str) -> datetime:
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"not an ISO datetime: {value!r}") from exc
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -39,6 +48,18 @@ def build_parser() -> argparse.ArgumentParser:
 
     rep = sub.add_parser("report", help="print the latest gold daily summaries")
     rep.add_argument("--limit", type=int, default=12)
+
+    con = sub.add_parser("contracts", help="check tables against their data contracts, or generate docs")
+    con_sub = con.add_subparsers(dest="contracts_command", required=True)
+    chk = con_sub.add_parser("check", help="verify the warehouse against contracts/*.yml")
+    chk.add_argument("--now", type=_parse_now,
+                     help="treat this ISO datetime as the current time (default: now, UTC); "
+                          "naive values are read as UTC")
+    chk.add_argument("--table", help="only check this table")
+    chk.add_argument("--contracts-dir", type=Path, help="folder with contract files (default: contracts/)")
+    docs = con_sub.add_parser("docs", help="generate Markdown documentation from the contracts")
+    docs.add_argument("--output", type=Path, default=config.PROJECT_ROOT / "docs" / "data_contracts.md")
+    docs.add_argument("--contracts-dir", type=Path)
     return parser
 
 
@@ -74,6 +95,38 @@ def _print_report(limit: int) -> None:
         )
 
 
+def _contracts_check(args: argparse.Namespace) -> int:
+    loaded = contracts.load_contracts(args.contracts_dir)
+    if args.table:
+        loaded = [c for c in loaded if c.table == args.table]
+        if not loaded:
+            raise SystemExit(f"no contract for table {args.table!r}")
+    with load.warehouse() as conn:
+        results = contracts.check_all(conn, loaded, now=args.now)
+        contracts.persist(conn, results)
+
+    current = None
+    for r in results:
+        if r.table != current:
+            current = r.table
+            print(f"\n{r.table}")
+        flag = "PASS" if r.passed else ("FAIL" if r.severity == contracts.CRITICAL else "WARN")
+        print(f"  {flag}  {r.check:<38} {r.observed}")
+    bad = contracts.failures(results)
+    warned = contracts.failures(results, contracts.WARNING)
+    print(f"\n{len(results)} checks: {len(results) - len(bad) - len(warned)} passed, "
+          f"{len(warned)} warning(s), {len(bad)} critical failure(s)")
+    return 1 if bad else 0
+
+
+def _contracts_docs(args: argparse.Namespace) -> int:
+    text = contracts.render_markdown(contracts.load_contracts(args.contracts_dir))
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(text, encoding="utf-8")
+    print(f"wrote {args.output}")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)-7s %(message)s")
     args = build_parser().parse_args(argv)
@@ -81,6 +134,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "report":
         _print_report(args.limit)
         return 0
+
+    if args.command == "contracts":
+        try:
+            return _contracts_check(args) if args.contracts_command == "check" else _contracts_docs(args)
+        except contracts.ContractError as exc:
+            logging.error("invalid contract: %s", exc)
+            return 3
 
     cities = config.load_cities()
     fetch = _fetcher(args)

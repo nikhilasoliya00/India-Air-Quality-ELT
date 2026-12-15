@@ -26,10 +26,15 @@ def test_dag_structure(dagbag):
     assert dag.catchup is True
     assert dag.default_args["retries"] >= 2
     assert {t.task_id for t in dag.tasks} == {
-        "list_cities", "extract_city", "load_silver", "quality_gate", "build_gold"
+        "list_cities", "extract_city", "load_silver", "quality_gate", "build_gold", "contract_check"
     }
 
 
 def test_gold_is_downstream_of_the_quality_gate(dagbag):
     dag = dagbag.dags.get("india_air_quality_elt")
     assert "quality_gate" in dag.get_task("build_gold").upstream_task_ids
+
+
+def test_contracts_are_checked_after_gold_is_built(dagbag):
+    dag = dagbag.dags.get("india_air_quality_elt")
+    assert "build_gold" in dag.get_task("contract_check").upstream_task_ids

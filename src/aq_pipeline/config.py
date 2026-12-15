@@ -33,6 +33,10 @@ def bronze_dir() -> Path:
     return data_dir() / "bronze"
 
 
+def contracts_dir() -> Path:
+    return Path(os.environ.get("AQ_CONTRACTS_DIR", PROJECT_ROOT / "contracts"))
+
+
 def warehouse_path() -> Path:
     return data_dir() / "warehouse.db"
 
