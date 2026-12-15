@@ -1,10 +1,16 @@
 import json
+import sys
 from datetime import date
 from pathlib import Path
 
 import pytest
 
-from aq_pipeline.config import City
+ROOT = Path(__file__).resolve().parent.parent
+for folder in (ROOT / "src", ROOT):
+    if str(folder) not in sys.path:
+        sys.path.insert(0, str(folder))
+
+from aq_pipeline.config import City  # noqa: E402
 
 FIXTURES = Path(__file__).parent / "fixtures"
 

@@ -53,7 +53,7 @@ jobs:
           import json, subprocess, sys, time
 
           DAG = "india_air_quality_elt"
-          deadline = time.time() + 10 * 60
+          deadline = time.time() + 25 * 60
 
 
           def cli(*args):

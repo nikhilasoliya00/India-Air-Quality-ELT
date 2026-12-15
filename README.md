@@ -38,12 +38,11 @@ India-Air-Quality-ELT/
 ├── tests/                          # Unit and end-to-end tests, API fixture
 ├── images/                         # Airflow screenshots, diagram and chart used in this README
 ├── .github/workflows/
-│   ├── ci.yml                      # Lint, tests and DAG parse check on every push
+│   ├── ci.yml                      # Tests and DAG parse check on every push
 │   └── screenshots.yml             # Manual workflow that runs Airflow and captures screenshots
 ├── docker-compose.yml              # Runs Airflow locally
 ├── run_pipeline.py                 # Run the pipeline without installing anything
 ├── requirements.txt
-├── requirements-dev.txt
 ├── .gitignore
 └── README.md
 ```
@@ -187,7 +186,7 @@ python -m venv venv
 source venv/bin/activate        # Windows: venv\Scripts\activate
 
 # 3. Install dependencies
-pip install -r requirements-dev.txt
+pip install -r requirements.txt pytest
 
 # 4. Run the tests
 python -m pytest
@@ -223,7 +222,7 @@ Open http://localhost:8080 (username `admin`, password is printed in the contain
 
 ## Tech Stack
 
-Python, SQL, SQLite, YAML data contracts, Apache Airflow, Docker, Pytest, Ruff, GitHub Actions
+Python, SQL, SQLite, YAML data contracts, Apache Airflow, Docker, Pytest, GitHub Actions
 
 ## Author
 
